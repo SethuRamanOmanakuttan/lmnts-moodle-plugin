@@ -83,7 +83,7 @@ function local_lmnts_render_navbar_output(\renderer_base $renderer): string {
                     OR LOWER(t.baseurl) LIKE :lmnts3
                     OR LOWER(l.toolurl) LIKE :lmnts4
                 )
-              ORDER BY cm.id ASC",
+              ORDER BY cm.id DESC",
             [
                 'courseid' => $courseid,
                 'lmnts1' => '%lmnts%',

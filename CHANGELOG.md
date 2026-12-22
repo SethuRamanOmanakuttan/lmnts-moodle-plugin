@@ -2,6 +2,11 @@
 
 All notable changes to `local_lmnts` (LMNTS Learning Companion for Moodle) are documented in this file.
 
+## [0.2.1] - 2026-12-22 (`2026122202`)
+
+### Fixed
+- Navbar LMNTS launcher in `lib.php` now selects the most recently added visible LMNTS LTI activity (`ORDER BY cm.id DESC`) instead of the oldest (`ASC`), so adding a replacement LMNTS activity after ending an old class routes the navbar icon to the new class immediately.
+
 ## [0.2.0] - 2026-12-22 (`2026122201`)
 
 ### Changed
