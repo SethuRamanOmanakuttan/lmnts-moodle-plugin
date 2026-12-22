@@ -42,13 +42,13 @@ jobs:
         with:
           generate_release_notes: true
           files: |
-            dist/local_lmnts.zip
-            dist/local_lmnts-v*.zip
+            dist/lmnts-moodle.zip
+            dist/lmnts-moodle-v*.zip
             dist/SHA256SUMS.txt
 
       - name: Upload workflow artifact (manual dispatch)
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
-          name: local_lmnts-plugin-zip
+          name: lmnts-moodle-zip
           path: dist/*

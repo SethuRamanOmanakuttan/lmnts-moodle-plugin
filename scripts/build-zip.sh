@@ -30,8 +30,8 @@ fi
 
 mkdir -p "$DIST_DIR"
 
-VERSIONED_ZIP="$DIST_DIR/local_lmnts-v${RELEASE}-${VERSION}.zip"
-LATEST_ZIP="$DIST_DIR/local_lmnts.zip"
+VERSIONED_ZIP="$DIST_DIR/lmnts-moodle-v${RELEASE}-${VERSION}.zip"
+LATEST_ZIP="$DIST_DIR/lmnts-moodle.zip"
 
 rm -f "$VERSIONED_ZIP" "$LATEST_ZIP"
 

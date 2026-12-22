@@ -21,9 +21,9 @@ Official Moodle local plugin that connects a Moodle 4.5+ site to **LMNTS** — e
 ## Installation
 
 ### Option 1: Upload ZIP in Moodle Admin (Recommended)
-1. Download or build `local_lmnts.zip` (see [Building a Release ZIP](#building-a-release-zip)).
+1. Download `lmnts-moodle.zip` from [GitHub Releases](https://github.com/SethuRamanOmanakuttan/lmnts-moodle-plugin/releases/latest/download/lmnts-moodle.zip) (or build it locally — see [Building a Release ZIP](#building-a-release-zip)).
 2. In Moodle, go to **Site administration → Plugins → Install plugins**.
-3. Upload `local_lmnts.zip` and follow the on-screen upgrade prompts.
+3. Upload `lmnts-moodle.zip` and follow the on-screen upgrade prompts.
 
 ### Option 2: Manual / Git Checkout
 Copy the `lmnts/` directory into `<moodle-wwwroot>/local/lmnts` and visit **Site administration → Notifications** to complete installation.
@@ -76,8 +76,8 @@ Moodle tracks upgrades using `$plugin->version` (`YYYYMMDDXX`) and `$plugin->rel
 ```
 
 This validates `version.php`, runs PHP syntax checks (when `php` is installed locally), and writes:
-- `dist/local_lmnts-v<release>-<version>.zip` (versioned archive for GitHub Releases)
-- `dist/local_lmnts.zip` (latest archive for direct upload)
+- `dist/lmnts-moodle-v<release>-<version>.zip` (versioned archive for GitHub Releases)
+- `dist/lmnts-moodle.zip` (latest archive for direct upload)
 
 ## License
 
