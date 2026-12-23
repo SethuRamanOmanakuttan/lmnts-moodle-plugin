@@ -15,33 +15,35 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Output hook callbacks for local_lmnts.
- *
- * The LMNTS course launcher now renders natively in Moodle's top navigation bar
- * via local_lmnts_render_navbar_output() in lib.php.
+ * Cache definitions for local_lmnts.
  *
  * @package    local_lmnts
  * @copyright  2026 LMNTS
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-namespace local_lmnts;
-
-use core\hook\output\before_footer_html_generation;
-
 defined('MOODLE_INTERNAL') || die();
 
-/**
- * Hook callbacks for local_lmnts.
- */
-class hook_callbacks {
-
-    /**
-     * Reserved output hook callback (launcher moved to top navbar via lib.php).
-     *
-     * @param before_footer_html_generation $hook
-     */
-    public static function before_footer_html_generation(before_footer_html_generation $hook): void {
-        // Launcher now renders in Moodle's top navbar via local_lmnts_render_navbar_output().
-    }
-}
+$definitions = [
+    // Caches the most recent visible LMNTS LTI course module ID per course (0 if none).
+    'course_lti' => [
+        'mode' => cache_store::MODE_APPLICATION,
+        'simplekeys' => true,
+        'simpledata' => true,
+        'ttl' => 120,
+    ],
+    // Per-(userid, cmid) cooldown for high-frequency course_module_viewed events.
+    'event_cooldown' => [
+        'mode' => cache_store::MODE_APPLICATION,
+        'simplekeys' => true,
+        'simpledata' => true,
+        'ttl' => 300,
+    ],
+    // Outbound webhook circuit breaker state to protect Moodle cron workers during outages.
+    'circuit_breaker' => [
+        'mode' => cache_store::MODE_APPLICATION,
+        'simplekeys' => true,
+        'simpledata' => false,
+        'ttl' => 600,
+    ],
+];

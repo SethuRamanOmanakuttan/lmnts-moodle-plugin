@@ -56,6 +56,8 @@ class provider implements
                 'userid' => 'privacy:metadata:lmnts_saas:userid',
                 'courseid' => 'privacy:metadata:lmnts_saas:courseid',
                 'cmid' => 'privacy:metadata:lmnts_saas:cmid',
+                'modname' => 'privacy:metadata:lmnts_saas:modname',
+                'activityname' => 'privacy:metadata:lmnts_saas:activityname',
                 'eventname' => 'privacy:metadata:lmnts_saas:eventname',
                 'timecreated' => 'privacy:metadata:lmnts_saas:timecreated',
                 'score' => 'privacy:metadata:lmnts_saas:score',

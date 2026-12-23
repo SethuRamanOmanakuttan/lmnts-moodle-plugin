@@ -31,7 +31,7 @@ defined('MOODLE_INTERNAL') || die();
  * @return string
  */
 function local_lmnts_render_navbar_output(\renderer_base $renderer): string {
-    global $PAGE, $DB;
+    global $PAGE;
 
     if (during_initial_install() || (defined('CLI_SCRIPT') && CLI_SCRIPT) || (defined('AJAX_SCRIPT') && AJAX_SCRIPT)) {
         return '';
@@ -51,6 +51,31 @@ function local_lmnts_render_navbar_output(\renderer_base $renderer): string {
     }
 
     $courseid = (int)$course->id;
+
+    // Prefer launching via this course's LMNTS LTI activity (SSO + course context),
+    // falling back to the configured LMNTS web app URL if present. Never fall back to localhost.
+    $launchurl = null;
+    $lticmid = \local_lmnts\lti_helper::get_course_lti_cmid($courseid);
+    if ($lticmid > 0) {
+        try {
+            $modinfo = get_fast_modinfo($courseid);
+            if (isset($modinfo->cms[$lticmid]) && $modinfo->cms[$lticmid]->uservisible) {
+                $launchurl = (new \moodle_url('/mod/lti/launch.php', ['id' => $lticmid]))->out(false);
+            }
+        } catch (\Throwable $e) {
+            debugging('local_lmnts modinfo visibility check failed: ' . $e->getMessage(), DEBUG_DEVELOPER);
+        }
+    }
+
+    if ($launchurl === null) {
+        $launchurl = \local_lmnts\lti_helper::validate_http_url((string)get_config('local_lmnts', 'frontend_url'));
+    }
+
+    // Do not render a broken launcher when neither a course LTI activity nor a valid frontend URL is configured.
+    if ($launchurl === null) {
+        return '';
+    }
+
     $coursename = format_string($course->fullname, true, ['context' => $PAGE->context, 'escape' => false]);
     $modulename = '';
     $cmid = 0;
@@ -60,65 +85,15 @@ function local_lmnts_render_navbar_output(\renderer_base $renderer): string {
         $modulename = format_string($cm->name, true, ['context' => $PAGE->context, 'escape' => false]);
     }
 
-    // Prefer launching via this course's LMNTS LTI activity (SSO + course context),
-    // falling back to the configured LMNTS web app URL if none is placed yet.
-    $launchurl = trim((string)get_config('local_lmnts', 'frontend_url'));
-    if ($launchurl === '' || !preg_match('#^https?://#i', $launchurl)) {
-        $launchurl = 'http://localhost:3000';
-    }
-    try {
-        $ltirecords = $DB->get_records_sql(
-            "SELECT cm.id
-               FROM {course_modules} cm
-               JOIN {modules} m ON m.id = cm.module AND m.name = 'lti'
-               JOIN {course_sections} cs ON cs.id = cm.section AND cs.visible = 1
-               JOIN {lti} l ON l.id = cm.instance
-               LEFT JOIN {lti_types} t ON t.id = l.typeid
-              WHERE cm.course = :courseid
-                AND cm.visible = 1
-                AND cm.deletioninprogress = 0
-                AND (
-                    LOWER(l.name) LIKE :lmnts1
-                    OR LOWER(t.name) LIKE :lmnts2
-                    OR LOWER(t.baseurl) LIKE :lmnts3
-                    OR LOWER(l.toolurl) LIKE :lmnts4
-                )
-              ORDER BY cm.id DESC",
-            [
-                'courseid' => $courseid,
-                'lmnts1' => '%lmnts%',
-                'lmnts2' => '%lmnts%',
-                'lmnts3' => '%/api/v1/lti%',
-                'lmnts4' => '%/api/v1/lti%',
-            ],
-            0,
-            5
-        );
-        if (!empty($ltirecords)) {
-            $modinfo = get_fast_modinfo($courseid);
-            foreach ($ltirecords as $ltirecord) {
-                $lticmid = (int)$ltirecord->id;
-                if ($lticmid > 0 && isset($modinfo->cms[$lticmid]) && $modinfo->cms[$lticmid]->uservisible) {
-                    $launchurl = (new \moodle_url('/mod/lti/launch.php', ['id' => $lticmid]))->out(false);
-                    break;
-                }
-            }
-        }
-    } catch (\Throwable $e) {
-        debugging('local_lmnts course LTI lookup failed: ' . $e->getMessage(), DEBUG_DEVELOPER);
-    }
-
     $contextlabel = $modulename !== '' ? "{$coursename} · {$modulename}" : $coursename;
+    $btnlabel = get_string('drawer_open_lmnts', 'local_lmnts') . ' — ' . $contextlabel;
+    $iconurl = $renderer->image_url('icon', 'local_lmnts')->out(false);
 
-    $btnlabel = s(get_string('drawer_open_lmnts', 'local_lmnts') . ' — ' . $contextlabel);
-    $safeurl = s($launchurl);
-    $iconurl = s($renderer->image_url('icon', 'local_lmnts')->out(false));
-
-    return <<<HTML
-<div class="local-lmnts-nav-item d-flex align-items-center" data-courseid="{$courseid}" data-cmid="{$cmid}">
-  <a class="local-lmnts-nav-btn" href="{$safeurl}" target="_blank" rel="noopener noreferrer" aria-label="{$btnlabel}" title="{$btnlabel}">
-    <img src="{$iconurl}" alt="LMNTS" width="28" height="28" />
-  </a>
-</div>
-HTML;
+    return $renderer->render_from_template('local_lmnts/navbar_launcher', [
+        'courseid' => $courseid,
+        'cmid' => $cmid,
+        'launchurl' => $launchurl,
+        'btnlabel' => $btnlabel,
+        'iconurl' => $iconurl,
+    ]);
 }

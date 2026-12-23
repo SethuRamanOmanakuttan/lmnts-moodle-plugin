@@ -18,11 +18,16 @@
     transition: transform 0.15s ease, opacity 0.15s ease;
 }
 
-.local-lmnts-nav-btn:hover,
+.local-lmnts-nav-btn:hover {
+    transform: translateY(-1px) scale(1.04);
+    opacity: 0.92;
+}
+
 .local-lmnts-nav-btn:focus-visible {
     transform: translateY(-1px) scale(1.04);
     opacity: 0.92;
-    outline: none;
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
 }
 
 .local-lmnts-nav-btn img {
@@ -31,4 +36,8 @@
     height: 28px;
     object-fit: contain;
     border-radius: 6px;
+}
+
+.local-lmnts-token-box {
+    max-width: 680px;
 }

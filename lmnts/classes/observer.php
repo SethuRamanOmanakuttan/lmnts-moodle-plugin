@@ -36,6 +36,12 @@ defined('MOODLE_INTERNAL') || die();
  */
 class observer {
 
+    /** Cooldown (seconds) between repeated course_module_viewed events per user + module. */
+    private const VIEW_COOLDOWN_SECONDS = 300;
+
+    /** Maximum length of activityName accepted by LMNTS backend schema. */
+    private const MAX_ACTIVITY_NAME_LENGTH = 300;
+
     /**
      * Handles subscribed Moodle learning events and queues them asynchronously
      * for delivery to LMNTS as exposure/observations (never verified mastery).
@@ -44,10 +50,14 @@ class observer {
      */
     public static function handle_activity_event(base $event): void {
         try {
-            if (defined('CLI_SCRIPT') && CLI_SCRIPT) {
+            if (during_initial_install()) {
                 return;
             }
             if (!get_config('local_lmnts', 'enable_activity_stream')) {
+                return;
+            }
+            // Do not queue adhoc tasks if sync is not configured (prevents mdl_task_adhoc bloat).
+            if (!lti_helper::is_sync_configured()) {
                 return;
             }
 
@@ -68,12 +78,39 @@ class observer {
                 return;
             }
 
-            $component = (string)$event->component;
-            $modname = str_starts_with($component, 'mod_') ? substr($component, 4) : $component;
+            // Skip unchecked/incomplete completion resets.
+            if ($event->eventname === '\core\event\course_module_completion_updated') {
+                $other = is_array($event->other) ? $event->other : [];
+                if (isset($other['completionstate']) && (int)$other['completionstate'] === 0) {
+                    return;
+                }
+            }
 
-            // Do not echo back launches of LTI itself as exposure.
-            if ($modname === 'lti') {
+            $modcontext = \context_module::instance($cmid, IGNORE_MISSING);
+            if (!$modcontext || !has_capability('local/lmnts:use', $modcontext, $userid)) {
                 return;
+            }
+
+            // Data minimization: by default only stream courses linked to an LMNTS LTI activity.
+            $onlylinked = get_config('local_lmnts', 'stream_only_linked_courses');
+            if ($onlylinked === false || (string)$onlylinked !== '0') {
+                if (lti_helper::get_course_lti_cmid($courseid) <= 0) {
+                    return;
+                }
+            }
+
+            // Resolve true module name via modinfo (handles core events like completion_updated).
+            $modname = self::resolve_modname($event, $courseid, $cmid);
+            if ($modname === '' || $modname === 'lti') {
+                // Do not echo back launches or completions of LTI itself as exposure.
+                return;
+            }
+
+            // Throttle high-frequency view events per (userid, cmid) to prevent queue/rate-limit spikes.
+            if ($event instanceof \core\event\course_module_viewed) {
+                if (!self::acquire_view_cooldown($userid, $cmid)) {
+                    return;
+                }
             }
 
             $payload = [
@@ -85,7 +122,7 @@ class observer {
                 'timecreated' => (int)$event->timecreated,
             ];
 
-            $enriched = self::enrich_assessment_metadata($event, $modname, $userid, $payload);
+            $enriched = self::enrich_assessment_metadata($event, $modname, $userid, $modcontext, $payload);
             if ($enriched === null) {
                 // Skip non-learner events such as instructor quiz previews.
                 return;
@@ -94,12 +131,56 @@ class observer {
 
             $task = new send_activity_event();
             $task->set_custom_data($payload);
-            $task->set_userid($userid);
             task_manager::queue_adhoc_task($task, true);
         } catch (\Throwable $e) {
             // Never disrupt a learner's Moodle action if observation queueing fails.
             debugging('local_lmnts observer failed: ' . $e->getMessage(), DEBUG_DEVELOPER);
         }
+    }
+
+    /**
+     * Resolves the real activity module name (e.g. 'quiz', 'assign', 'page') for a module event.
+     *
+     * @param base $event
+     * @param int $courseid
+     * @param int $cmid
+     * @return string
+     */
+    private static function resolve_modname(base $event, int $courseid, int $cmid): string {
+        try {
+            $modinfo = get_fast_modinfo($courseid);
+            if (isset($modinfo->cms[$cmid])) {
+                return (string)$modinfo->cms[$cmid]->modname;
+            }
+        } catch (\Throwable $e) {
+            debugging('local_lmnts modname lookup failed: ' . $e->getMessage(), DEBUG_DEVELOPER);
+        }
+
+        $component = (string)$event->component;
+        return str_starts_with($component, 'mod_') ? substr($component, 4) : $component;
+    }
+
+    /**
+     * Checks and sets a per-(userid, cmid) cooldown for course_module_viewed events.
+     *
+     * @param int $userid
+     * @param int $cmid
+     * @return bool True if the event should be sent; false if within cooldown window.
+     */
+    private static function acquire_view_cooldown(int $userid, int $cmid): bool {
+        try {
+            $cache = \cache::make('local_lmnts', 'event_cooldown');
+            $key = 'v_' . $userid . '_' . $cmid;
+            $last = $cache->get($key);
+            $now = time();
+            if ($last !== false && ($now - (int)$last) < self::VIEW_COOLDOWN_SECONDS) {
+                return false;
+            }
+            $cache->set($key, $now);
+        } catch (\Throwable $e) {
+            // Fail open if cache is unavailable.
+        }
+        return true;
     }
 
     /**
@@ -109,17 +190,28 @@ class observer {
      * @param base $event
      * @param string $modname
      * @param int $userid
+     * @param \context_module $modcontext
      * @param array $payload
      * @return array|null
      */
-    private static function enrich_assessment_metadata(base $event, string $modname, int $userid, array $payload): ?array {
+    private static function enrich_assessment_metadata(
+        base $event,
+        string $modname,
+        int $userid,
+        \context_module $modcontext,
+        array $payload
+    ): ?array {
         global $DB;
 
         try {
             if ($modname === 'quiz' && $event->eventname === '\mod_quiz\event\attempt_submitted') {
                 $attemptid = (int)$event->objectid;
                 if ($attemptid > 0) {
-                    $attempt = $DB->get_record('quiz_attempts', ['id' => $attemptid], 'id, quiz, userid, preview, attempt, sumgrades');
+                    $attempt = $DB->get_record(
+                        'quiz_attempts',
+                        ['id' => $attemptid],
+                        'id, quiz, userid, preview, attempt, sumgrades'
+                    );
                     if ($attempt) {
                         if (!empty($attempt->preview) || (int)$attempt->userid !== $userid) {
                             return null;
@@ -128,7 +220,8 @@ class observer {
                         $payload['attemptId'] = (string)$attempt->id;
                         $payload['attemptNumber'] = (int)$attempt->attempt;
                         if ($quiz) {
-                            $payload['activityName'] = format_string($quiz->name, true, ['escape' => false]);
+                            $name = format_string($quiz->name, true, ['context' => $modcontext, 'escape' => false]);
+                            $payload['activityName'] = \core_text::substr($name, 0, self::MAX_ACTIVITY_NAME_LENGTH);
                             $max = (float)$quiz->sumgrades;
                             if ($attempt->sumgrades !== null && $max > 0) {
                                 $raw = (float)$attempt->sumgrades;
@@ -139,14 +232,19 @@ class observer {
                         }
                     }
                 }
-            } else if ($modname === 'assign') {
+            } elseif ($modname === 'assign') {
                 $cm = get_coursemodule_from_id('assign', (int)$event->contextinstanceid, (int)$event->courseid);
                 if ($cm) {
                     $assign = $DB->get_record('assign', ['id' => $cm->instance], 'id, name, grade');
                     if ($assign) {
-                        $payload['activityName'] = format_string($assign->name, true, ['escape' => false]);
+                        $name = format_string($assign->name, true, ['context' => $modcontext, 'escape' => false]);
+                        $payload['activityName'] = \core_text::substr($name, 0, self::MAX_ACTIVITY_NAME_LENGTH);
                         if ($event->eventname === '\mod_assign\event\submission_graded' && (int)$event->objectid > 0) {
-                            $grade = $DB->get_record('assign_grades', ['id' => (int)$event->objectid], 'id, grade, attemptnumber');
+                            $grade = $DB->get_record(
+                                'assign_grades',
+                                ['id' => (int)$event->objectid],
+                                'id, grade, attemptnumber'
+                            );
                             $max = (float)$assign->grade;
                             if ($grade && $grade->grade !== null && (float)$grade->grade >= 0 && $max > 0) {
                                 $raw = (float)$grade->grade;

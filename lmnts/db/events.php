@@ -25,8 +25,89 @@
 defined('MOODLE_INTERNAL') || die();
 
 $observers = [
+    // Moodle dispatches concrete module view events (not the abstract \core\event\course_module_viewed base class).
     [
-        'eventname' => '\core\event\course_module_viewed',
+        'eventname' => '\mod_assign\event\course_module_viewed',
+        'callback'  => '\local_lmnts\observer::handle_activity_event',
+        'internal'  => false,
+    ],
+    [
+        'eventname' => '\mod_book\event\course_module_viewed',
+        'callback'  => '\local_lmnts\observer::handle_activity_event',
+        'internal'  => false,
+    ],
+    [
+        'eventname' => '\mod_choice\event\course_module_viewed',
+        'callback'  => '\local_lmnts\observer::handle_activity_event',
+        'internal'  => false,
+    ],
+    [
+        'eventname' => '\mod_data\event\course_module_viewed',
+        'callback'  => '\local_lmnts\observer::handle_activity_event',
+        'internal'  => false,
+    ],
+    [
+        'eventname' => '\mod_feedback\event\course_module_viewed',
+        'callback'  => '\local_lmnts\observer::handle_activity_event',
+        'internal'  => false,
+    ],
+    [
+        'eventname' => '\mod_folder\event\course_module_viewed',
+        'callback'  => '\local_lmnts\observer::handle_activity_event',
+        'internal'  => false,
+    ],
+    [
+        'eventname' => '\mod_forum\event\course_module_viewed',
+        'callback'  => '\local_lmnts\observer::handle_activity_event',
+        'internal'  => false,
+    ],
+    [
+        'eventname' => '\mod_glossary\event\course_module_viewed',
+        'callback'  => '\local_lmnts\observer::handle_activity_event',
+        'internal'  => false,
+    ],
+    [
+        'eventname' => '\mod_h5pactivity\event\course_module_viewed',
+        'callback'  => '\local_lmnts\observer::handle_activity_event',
+        'internal'  => false,
+    ],
+    [
+        'eventname' => '\mod_lesson\event\course_module_viewed',
+        'callback'  => '\local_lmnts\observer::handle_activity_event',
+        'internal'  => false,
+    ],
+    [
+        'eventname' => '\mod_page\event\course_module_viewed',
+        'callback'  => '\local_lmnts\observer::handle_activity_event',
+        'internal'  => false,
+    ],
+    [
+        'eventname' => '\mod_quiz\event\course_module_viewed',
+        'callback'  => '\local_lmnts\observer::handle_activity_event',
+        'internal'  => false,
+    ],
+    [
+        'eventname' => '\mod_resource\event\course_module_viewed',
+        'callback'  => '\local_lmnts\observer::handle_activity_event',
+        'internal'  => false,
+    ],
+    [
+        'eventname' => '\mod_scorm\event\course_module_viewed',
+        'callback'  => '\local_lmnts\observer::handle_activity_event',
+        'internal'  => false,
+    ],
+    [
+        'eventname' => '\mod_url\event\course_module_viewed',
+        'callback'  => '\local_lmnts\observer::handle_activity_event',
+        'internal'  => false,
+    ],
+    [
+        'eventname' => '\mod_wiki\event\course_module_viewed',
+        'callback'  => '\local_lmnts\observer::handle_activity_event',
+        'internal'  => false,
+    ],
+    [
+        'eventname' => '\mod_workshop\event\course_module_viewed',
         'callback'  => '\local_lmnts\observer::handle_activity_event',
         'internal'  => false,
     ],

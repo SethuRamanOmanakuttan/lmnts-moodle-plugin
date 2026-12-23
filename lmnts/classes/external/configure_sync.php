@@ -35,6 +35,7 @@ use core_external\external_function_parameters;
 use core_external\external_single_structure;
 use core_external\external_value;
 use invalid_parameter_exception;
+use local_lmnts\lti_helper;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -70,15 +71,11 @@ class configure_sync extends external_api {
         if ($trimmed === '') {
             return '';
         }
-        $parsed = parse_url($trimmed);
-        $scheme = strtolower((string)($parsed['scheme'] ?? ''));
-        if (!in_array($scheme, ['http', 'https'], true) || empty($parsed['host'])) {
-            throw new invalid_parameter_exception("{$field} must be a valid http(s) URL.");
+        $validated = lti_helper::validate_http_url($trimmed);
+        if ($validated === null) {
+            throw new invalid_parameter_exception("{$field} must be a valid http(s) URL without embedded credentials.");
         }
-        if (!empty($parsed['user']) || !empty($parsed['pass'])) {
-            throw new invalid_parameter_exception("{$field} must not contain embedded credentials.");
-        }
-        return rtrim($trimmed, '/');
+        return $validated;
     }
 
     /**
@@ -133,17 +130,24 @@ class configure_sync extends external_api {
         // Always update webhook_secret (empty string revokes/clears it on disconnect).
         set_config('webhook_secret', $secret, 'local_lmnts');
 
-        if ($cleanplatform !== '') {
-            set_config('platform_id', $cleanplatform, 'local_lmnts');
-        }
-        if ($cleandeployment !== '') {
-            set_config('deployment_id', $cleandeployment, 'local_lmnts');
-        }
-        if ($cleanbackend !== '') {
-            set_config('backend_url', $cleanbackend, 'local_lmnts');
-        }
-        if ($cleanfrontend !== '') {
-            set_config('frontend_url', $cleanfrontend, 'local_lmnts');
+        if ($secret === '' && $cleanplatform === '' && $cleanbackend === '' && $cleanfrontend === '') {
+            // Full disconnect: clear stale sync identifiers and URLs.
+            set_config('platform_id', '', 'local_lmnts');
+            set_config('backend_url', '', 'local_lmnts');
+            set_config('frontend_url', '', 'local_lmnts');
+        } else {
+            if ($cleanplatform !== '') {
+                set_config('platform_id', $cleanplatform, 'local_lmnts');
+            }
+            if ($cleandeployment !== '') {
+                set_config('deployment_id', $cleandeployment, 'local_lmnts');
+            }
+            if ($cleanbackend !== '') {
+                set_config('backend_url', $cleanbackend, 'local_lmnts');
+            }
+            if ($cleanfrontend !== '') {
+                set_config('frontend_url', $cleanfrontend, 'local_lmnts');
+            }
         }
 
         return [

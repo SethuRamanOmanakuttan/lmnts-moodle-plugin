@@ -25,7 +25,7 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'local_lmnts';
-$plugin->version   = 2026122202;
+$plugin->version   = 2026122301;
 $plugin->requires  = 2024100700; // Moodle 4.5 LTS or later.
 $plugin->maturity  = MATURITY_BETA;
-$plugin->release   = '0.2.1';
+$plugin->release   = '0.3.1';

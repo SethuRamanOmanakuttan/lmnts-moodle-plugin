@@ -35,14 +35,6 @@ $capabilities = [
             'manager' => CAP_ALLOW,
         ],
     ],
-    'local/lmnts:manage' => [
-        'riskbitmask' => RISK_CONFIG,
-        'captype' => 'write',
-        'contextlevel' => CONTEXT_SYSTEM,
-        'archetypes' => [
-            'manager' => CAP_ALLOW,
-        ],
-    ],
     'local/lmnts:recordevidence' => [
         'riskbitmask' => RISK_DATALOSS,
         'captype' => 'write',

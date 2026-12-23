@@ -37,8 +37,8 @@ if ($hassiteconfig) {
         s(get_string('token_manage_link', 'local_lmnts')) . '</a>'
     ));
 
-    $hassecret = strlen(trim((string)get_config('local_lmnts', 'webhook_secret'))) >= 32;
-    $syncstatushtml = $hassecret
+    $isconnected = \local_lmnts\lti_helper::is_sync_configured();
+    $syncstatushtml = $isconnected
         ? '<span class="badge bg-success text-white">' . s(get_string('sync_status_connected', 'local_lmnts')) . '</span> ' .
           s(get_string('sync_status_connected_desc', 'local_lmnts'))
         : '<span class="badge bg-secondary text-white">' . s(get_string('sync_status_not_connected', 'local_lmnts')) . '</span> ' .
@@ -93,6 +93,13 @@ if ($hassiteconfig) {
         'local_lmnts/enable_activity_stream',
         get_string('enable_activity_stream', 'local_lmnts'),
         get_string('enable_activity_stream_desc', 'local_lmnts'),
+        1
+    ));
+
+    $settings->add(new admin_setting_configcheckbox(
+        'local_lmnts/stream_only_linked_courses',
+        get_string('stream_only_linked_courses', 'local_lmnts'),
+        get_string('stream_only_linked_courses_desc', 'local_lmnts'),
         1
     ));
 }

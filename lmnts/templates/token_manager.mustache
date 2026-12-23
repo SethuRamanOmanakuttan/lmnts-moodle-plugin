@@ -1,0 +1,110 @@
+{{!
+    This file is part of Moodle - http://moodle.org/
+
+    Moodle is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    Moodle is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+}}
+{{!
+    @template local_lmnts/token_manager
+
+    Show-once Web Service token management card for local_lmnts.
+
+    Example context (json):
+    {
+        "backurl": "/admin/settings.php?section=local_lmnts",
+        "actionurl": "/local/lmnts/token.php",
+        "sesskey": "abc123",
+        "hasnewtoken": true,
+        "newtoken": "deadbeef",
+        "hasexisting": true,
+        "maskedtoken": "••••••••••••beef",
+        "createddate": "23 December 2026, 4:00 PM"
+    }
+}}
+<div class="mb-3">
+    <a href="{{backurl}}">&larr; {{#str}}token_back_to_settings, local_lmnts{{/str}}</a>
+</div>
+
+{{#hasnewtoken}}
+<div class="alert alert-info local-lmnts-token-box">
+    <p class="mb-2"><strong>{{#str}}token_show_once_warn, local_lmnts{{/str}}</strong></p>
+    <div class="input-group">
+        <input id="local-lmnts-new-token" type="text" class="form-control font-monospace" value="{{newtoken}}" readonly>
+        <button type="button"
+                class="btn btn-primary"
+                data-action="copytoclipboard"
+                data-clipboard-target="#local-lmnts-new-token"
+                data-clipboard-success-message="{{#str}}token_copied_notice, local_lmnts{{/str}}">
+            {{#str}}token_copy_btn, local_lmnts{{/str}}
+        </button>
+    </div>
+</div>
+{{/hasnewtoken}}
+
+<div class="card local-lmnts-token-box">
+    <div class="card-body">
+        <h4 class="card-title">{{#str}}token_card_heading, local_lmnts{{/str}}</h4>
+        <p class="text-muted">{{#str}}token_card_desc, local_lmnts{{/str}}</p>
+
+        {{#hasexisting}}
+        <div class="mb-3">
+            <span class="badge bg-success text-white me-2">{{#str}}token_status_active, local_lmnts{{/str}}</span>
+            <code>{{maskedtoken}}</code>
+            <span class="text-muted ms-2">({{createddate}})</span>
+        </div>
+        <div class="d-flex gap-2">
+            <form method="post" action="{{actionurl}}" class="me-2">
+                <input type="hidden" name="sesskey" value="{{sesskey}}">
+                <input type="hidden" name="action" value="rotate">
+                <button type="submit"
+                        class="btn btn-secondary"
+                        data-confirmation="modal"
+                        data-confirmation-title-str='["token_rotate_confirm_title", "local_lmnts"]'
+                        data-confirmation-content-str='["token_rotate_confirm_body", "local_lmnts"]'
+                        data-confirmation-yes-button-str='["token_rotate_btn", "local_lmnts"]'>
+                    {{#str}}token_rotate_btn, local_lmnts{{/str}}
+                </button>
+            </form>
+            <form method="post" action="{{actionurl}}">
+                <input type="hidden" name="sesskey" value="{{sesskey}}">
+                <input type="hidden" name="action" value="revoke">
+                <button type="submit"
+                        class="btn btn-outline-danger"
+                        data-confirmation="modal"
+                        data-confirmation-title-str='["token_revoke_confirm_title", "local_lmnts"]'
+                        data-confirmation-content-str='["token_revoke_confirm_body", "local_lmnts"]'
+                        data-confirmation-yes-button-str='["token_revoke_btn", "local_lmnts"]'>
+                    {{#str}}token_revoke_btn, local_lmnts{{/str}}
+                </button>
+            </form>
+        </div>
+        {{/hasexisting}}
+
+        {{^hasexisting}}
+        <p class="mb-3">{{#str}}token_none_active, local_lmnts{{/str}}</p>
+        <form method="post" action="{{actionurl}}">
+            <input type="hidden" name="sesskey" value="{{sesskey}}">
+            <input type="hidden" name="action" value="generate">
+            <button type="submit" class="btn btn-primary">
+                {{#str}}token_generate_btn, local_lmnts{{/str}}
+            </button>
+        </form>
+        {{/hasexisting}}
+    </div>
+</div>
+
+{{#hasnewtoken}}
+{{#js}}
+require(['core/copy_to_clipboard']);
+{{/js}}
+{{/hasnewtoken}}

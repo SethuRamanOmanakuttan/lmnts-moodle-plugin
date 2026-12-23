@@ -18,8 +18,9 @@
  * Show-once Generate / Rotate / Revoke Web Service token page for local_lmnts.
  *
  * Scoped strictly to `local_lmnts_service`, gated by `moodle/site:config` and
- * `sesskey` CSRF validation. Newly generated tokens are displayed once and
- * masked on every subsequent page load.
+ * `sesskey` CSRF validation. Uses Post/Redirect/Get with a one-time session flash
+ * so newly generated tokens are displayed once and browser refreshes never
+ * accidentally re-rotate the active token.
  *
  * @package    local_lmnts
  * @copyright  2026 LMNTS
@@ -28,7 +29,6 @@
 
 require_once(__DIR__ . '/../../config.php');
 require_once($CFG->libdir . '/adminlib.php');
-require_once($CFG->libdir . '/externallib.php');
 
 require_login();
 $context = context_system::instance();
@@ -38,7 +38,8 @@ require_capability('moodle/site:config', $context);
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('Pragma: no-cache');
 
-$PAGE->set_url(new moodle_url('/local/lmnts/token.php'));
+$pageurl = new moodle_url('/local/lmnts/token.php');
+$PAGE->set_url($pageurl);
 $PAGE->set_context($context);
 $PAGE->set_pagelayout('admin');
 $PAGE->set_title(get_string('token_page_title', 'local_lmnts'));
@@ -47,14 +48,23 @@ $PAGE->set_heading(get_string('token_page_title', 'local_lmnts'));
 $service = $DB->get_record('external_services', ['shortname' => 'local_lmnts_service']);
 
 $action = optional_param('action', '', PARAM_ALPHA);
-$newtoken = null;
-$notice = null;
-$errornotice = null;
 
 if ($service && $_SERVER['REQUEST_METHOD'] === 'POST' && in_array($action, ['generate', 'rotate', 'revoke'], true)) {
     require_sesskey();
 
+    $transaction = null;
+    $redirectmsg = null;
+    $redirecttype = \core\output\notification::NOTIFY_SUCCESS;
+
     try {
+        $transaction = $DB->start_delegated_transaction();
+
+        // Collect existing permanent tokens so we can emit Moodle's standard audit events on deletion.
+        $oldtokens = $DB->get_records('external_tokens', [
+            'externalserviceid' => $service->id,
+            'tokentype' => EXTERNAL_TOKEN_PERMANENT,
+        ]);
+
         if ($action === 'revoke') {
             $DB->delete_records('external_tokens', [
                 'externalserviceid' => $service->id,
@@ -63,59 +73,107 @@ if ($service && $_SERVER['REQUEST_METHOD'] === 'POST' && in_array($action, ['gen
             $DB->delete_records('external_services_users', [
                 'externalserviceid' => $service->id,
             ]);
-            $notice = get_string('token_revoked_notice', 'local_lmnts');
-        } else if ($action === 'generate' || $action === 'rotate') {
-            // Rotate replaces any previous permanent token for this service atomically.
+            // Also clear the webhook signing secret so outbound activity streaming stops immediately.
+            set_config('webhook_secret', '', 'local_lmnts');
+            $transaction->allow_commit();
+
+            foreach ($oldtokens as $oldtoken) {
+                $event = \core\event\webservice_token_deleted::create([
+                    'objectid' => $oldtoken->id,
+                    'context' => $context,
+                    'relateduserid' => $oldtoken->userid,
+                ]);
+                $event->add_record_snapshot('external_tokens', $oldtoken);
+                $event->trigger();
+            }
+
+            unset($SESSION->local_lmnts_new_token);
+            $redirectmsg = get_string('token_revoked_notice', 'local_lmnts');
+        } elseif ($action === 'generate' || $action === 'rotate') {
+            // Atomically replace any previous permanent token and authorized user for this service.
             $DB->delete_records('external_tokens', [
                 'externalserviceid' => $service->id,
                 'tokentype' => EXTERNAL_TOKEN_PERMANENT,
             ]);
-            // Service uses restrictedusers = 1: authorize only this site admin explicitly.
-            if (!$DB->record_exists('external_services_users', [
+            $DB->delete_records('external_services_users', [
+                'externalserviceid' => $service->id,
+            ]);
+            $DB->insert_record('external_services_users', (object)[
                 'externalserviceid' => $service->id,
                 'userid' => $USER->id,
-            ])) {
-                $DB->insert_record('external_services_users', (object)[
-                    'externalserviceid' => $service->id,
-                    'userid' => $USER->id,
-                    'iprestriction' => null,
-                    'validuntil' => null,
-                    'timecreated' => time(),
-                ]);
-            }
-            $newtoken = \core_external\util::generate_token(
+                'iprestriction' => null,
+                'validuntil' => null,
+                'timecreated' => time(),
+            ]);
+            $generatedtoken = \core_external\util::generate_token(
                 EXTERNAL_TOKEN_PERMANENT,
                 $service,
                 $USER->id,
                 $context
             );
-            $notice = get_string('token_generated_notice', 'local_lmnts');
+            $transaction->allow_commit();
+
+            foreach ($oldtokens as $oldtoken) {
+                $event = \core\event\webservice_token_deleted::create([
+                    'objectid' => $oldtoken->id,
+                    'context' => $context,
+                    'relateduserid' => $oldtoken->userid,
+                ]);
+                $event->add_record_snapshot('external_tokens', $oldtoken);
+                $event->trigger();
+            }
+
+            // Store in session flash for one-time display after PRG redirect.
+            $SESSION->local_lmnts_new_token = $generatedtoken;
+            $redirectmsg = get_string('token_generated_notice', 'local_lmnts');
         }
     } catch (\Throwable $e) {
+        if ($transaction !== null && !$transaction->is_disposed()) {
+            try {
+                $transaction->rollback($e);
+            } catch (\Throwable $ignored) {
+                // Rollback re-throws $e; handled below.
+            }
+        }
         debugging('local_lmnts token action failed: ' . $e->getMessage(), DEBUG_DEVELOPER);
-        $errornotice = get_string('token_action_failed', 'local_lmnts');
+        $redirectmsg = get_string('token_action_failed', 'local_lmnts');
+        $redirecttype = \core\output\notification::NOTIFY_ERROR;
     }
+
+    redirect($pageurl, $redirectmsg, null, $redirecttype);
 }
 
-$existinglist = $service
-    ? $DB->get_records('external_tokens', [
-        'externalserviceid' => $service->id,
-        'tokentype' => EXTERNAL_TOKEN_PERMANENT,
-    ], 'timecreated DESC', '*', 0, 1)
-    : [];
-$existing = $existinglist ? reset($existinglist) : null;
+// Consume one-time flash token immediately so reloading never shows it again.
+$newtoken = null;
+if (!empty($SESSION->local_lmnts_new_token)) {
+    $newtoken = (string)$SESSION->local_lmnts_new_token;
+    unset($SESSION->local_lmnts_new_token);
+}
+
+$existing = null;
+if ($service) {
+    $now = time();
+    $existinglist = $DB->get_records_select(
+        'external_tokens',
+        'externalserviceid = :serviceid AND tokentype = :tokentype AND (validuntil = 0 OR validuntil IS NULL OR validuntil > :now)',
+        [
+            'serviceid' => $service->id,
+            'tokentype' => EXTERNAL_TOKEN_PERMANENT,
+            'now' => $now,
+        ],
+        'timecreated DESC',
+        '*',
+        0,
+        1
+    );
+    $existing = $existinglist ? reset($existinglist) : null;
+}
 
 $wsenabled = !empty($CFG->enablewebservices);
 $protocols = array_filter(array_map('trim', explode(',', (string)($CFG->webserviceprotocols ?? ''))));
 $restenabled = in_array('rest', $protocols, true);
 
 echo $OUTPUT->header();
-
-$settingsurl = new moodle_url('/admin/settings.php', ['section' => 'local_lmnts']);
-echo html_writer::div(
-    html_writer::link($settingsurl, '&larr; ' . get_string('token_back_to_settings', 'local_lmnts')),
-    'mb-3'
-);
 
 if (!$wsenabled || !$restenabled) {
     echo $OUTPUT->notification(get_string('token_ws_disabled_warn', 'local_lmnts'), \core\output\notification::NOTIFY_WARNING);
@@ -127,81 +185,26 @@ if (!$service) {
     exit;
 }
 
-if ($errornotice !== null) {
-    echo $OUTPUT->notification($errornotice, \core\output\notification::NOTIFY_ERROR);
-}
-
-if ($notice !== null) {
-    echo $OUTPUT->notification($notice, \core\output\notification::NOTIFY_SUCCESS);
-}
-
-if ($newtoken !== null) {
-    $safetoken = s($newtoken);
-    $copywarn = s(get_string('token_show_once_warn', 'local_lmnts'));
-    echo <<<HTML
-<div class="alert alert-info" style="max-width:680px;">
-  <p class="mb-2"><strong>{$copywarn}</strong></p>
-  <div class="input-group">
-    <input id="local-lmnts-new-token" type="text" class="form-control font-monospace" value="{$safetoken}" readonly>
-    <button id="local-lmnts-copy-btn" type="button" class="btn btn-primary">
-      Copy token
-    </button>
-  </div>
-</div>
-HTML;
-    $PAGE->requires->js_init_code(
-        "var btn = document.getElementById('local-lmnts-copy-btn');" .
-        "if (btn) { btn.addEventListener('click', function() {" .
-        "  var el = document.getElementById('local-lmnts-new-token');" .
-        "  if (!el) return;" .
-        "  if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(el.value); }" .
-        "  else { el.select(); document.execCommand('copy'); }" .
-        "  btn.textContent = 'Copied!';" .
-        "}); }"
-    );
-}
-
-echo '<div class="card" style="max-width:680px;"><div class="card-body">';
-echo html_writer::tag('h4', get_string('token_card_heading', 'local_lmnts'), ['class' => 'card-title']);
-echo html_writer::tag('p', get_string('token_card_desc', 'local_lmnts'), ['class' => 'text-muted']);
-
-$sesskey = sesskey();
-$actionurl = (new moodle_url('/local/lmnts/token.php'))->out(false);
-
+$masked = '';
+$created = '';
 if ($existing) {
     $toklen = strlen((string)$existing->token);
-    $masked = $toklen > 8
-        ? substr($existing->token, 0, 4) . '••••••••••••' . substr($existing->token, -4)
+    $masked = $toklen > 4
+        ? '••••••••••••' . substr($existing->token, -4)
         : '••••••••••••';
     $created = userdate((int)$existing->timecreated);
-    echo html_writer::div(
-        '<span class="badge bg-success text-white me-2">Active</span> ' .
-        '<code>' . s($masked) . '</code> ' .
-        '<span class="text-muted ms-2">(' . s($created) . ')</span>',
-        'mb-3'
-    );
-
-    echo '<div class="d-flex gap-2">';
-    echo '<form method="post" action="' . s($actionurl) . '" class="me-2">'
-        . '<input type="hidden" name="sesskey" value="' . s($sesskey) . '">'
-        . '<input type="hidden" name="action" value="rotate">'
-        . '<button type="submit" class="btn btn-secondary">' . s(get_string('token_rotate_btn', 'local_lmnts')) . '</button>'
-        . '</form>';
-
-    echo '<form method="post" action="' . s($actionurl) . '">'
-        . '<input type="hidden" name="sesskey" value="' . s($sesskey) . '">'
-        . '<input type="hidden" name="action" value="revoke">'
-        . '<button type="submit" class="btn btn-outline-danger">' . s(get_string('token_revoke_btn', 'local_lmnts')) . '</button>'
-        . '</form>';
-    echo '</div>';
-} else {
-    echo html_writer::tag('p', get_string('token_none_active', 'local_lmnts'), ['class' => 'mb-3']);
-    echo '<form method="post" action="' . s($actionurl) . '">'
-        . '<input type="hidden" name="sesskey" value="' . s($sesskey) . '">'
-        . '<input type="hidden" name="action" value="generate">'
-        . '<button type="submit" class="btn btn-primary">' . s(get_string('token_generate_btn', 'local_lmnts')) . '</button>'
-        . '</form>';
 }
 
-echo '</div></div>';
+$templatecontext = [
+    'backurl' => (new moodle_url('/admin/settings.php', ['section' => 'local_lmnts']))->out(false),
+    'actionurl' => $pageurl->out(false),
+    'sesskey' => sesskey(),
+    'hasnewtoken' => $newtoken !== null,
+    'newtoken' => $newtoken ?? '',
+    'hasexisting' => $existing !== null,
+    'maskedtoken' => $masked,
+    'createddate' => $created,
+];
+
+echo $OUTPUT->render_from_template('local_lmnts/token_manager', $templatecontext);
 echo $OUTPUT->footer();

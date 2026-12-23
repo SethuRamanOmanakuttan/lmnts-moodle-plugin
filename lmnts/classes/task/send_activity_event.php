@@ -26,7 +26,10 @@
 namespace local_lmnts\task;
 
 use core\task\adhoc_task;
+use core\task\manager as task_manager;
 use local_lmnts\client;
+use local_lmnts\lti_helper;
+use moodle_exception;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -35,11 +38,17 @@ defined('MOODLE_INTERNAL') || die();
  */
 class send_activity_event extends adhoc_task {
 
+    /** Maximum age (seconds) of a queued event before dropping stale retries. */
+    private const MAX_EVENT_AGE_SECONDS = 86400;
+
     /**
      * Execute async webhook delivery.
+     *
+     * Throws on transient/retryable failures (5xx, 429, network timeout, open circuit)
+     * so Moodle's adhoc task runner retries with exponential faildelay backoff.
      */
     public function execute(): void {
-        if (!get_config('local_lmnts', 'enable_activity_stream')) {
+        if (!get_config('local_lmnts', 'enable_activity_stream') || !lti_helper::is_sync_configured()) {
             return;
         }
         $data = $this->get_custom_data();
@@ -50,6 +59,24 @@ class send_activity_event extends adhoc_task {
         if (empty($payload['userid']) || empty($payload['courseid']) || empty($payload['cmid'])) {
             return;
         }
-        client::send_activity_event($payload);
+        if (!empty($payload['timecreated']) && (time() - (int)$payload['timecreated']) > self::MAX_EVENT_AGE_SECONDS) {
+            debugging('local_lmnts dropping stale activity event older than 24h', DEBUG_DEVELOPER);
+            return;
+        }
+
+        $result = client::send_activity_event_detailed($payload);
+        if (!$result['ok'] && $result['retryable']) {
+            // Respect Retry-After / circuit-breaker cooldown by rescheduling with small jitter
+            // instead of failing hundreds of queued tasks in cron logs during a brief outage.
+            if (!empty($result['retryafter']) && (int)$result['retryafter'] > 0) {
+                $delay = (int)$result['retryafter'] + random_int(0, 10);
+                $next = new self();
+                $next->set_custom_data($payload);
+                $next->set_next_run_time(time() + $delay);
+                task_manager::queue_adhoc_task($next, false);
+                return;
+            }
+            throw new moodle_exception('event_delivery_retry', 'local_lmnts', '', $result['reason']);
+        }
     }
 }

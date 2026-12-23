@@ -31,12 +31,15 @@ namespace local_lmnts\external;
 
 use context_course;
 use core_competency\api as competency_api;
+use core_competency\course_competency;
 use core_competency\evidence;
 use core_external\external_api;
 use core_external\external_function_parameters;
 use core_external\external_single_structure;
 use core_external\external_value;
 use invalid_parameter_exception;
+use local_lmnts\lti_helper;
+use moodle_exception;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -99,25 +102,56 @@ class add_evidence extends external_api {
 
         global $DB;
 
+        if ((int)$params['courseid'] <= SITEID) {
+            throw new invalid_parameter_exception('courseid must be a valid course ID.');
+        }
+
         $context = context_course::instance($params['courseid']);
         self::validate_context($context);
         require_capability('local/lmnts:recordevidence', $context);
 
-        if (!$DB->record_exists('user', ['id' => $params['userid'], 'deleted' => 0])) {
-            throw new invalid_parameter_exception('Target user does not exist.');
+        if (!competency_api::is_enabled()) {
+            throw new moodle_exception('competenciesdisabled', 'local_lmnts');
         }
-        if (!is_enrolled($context, $params['userid'])) {
-            throw new invalid_parameter_exception('Target user is not enrolled in this course.');
+
+        if (isguestuser($params['userid']) || !$DB->record_exists('user', [
+            'id' => $params['userid'],
+            'deleted' => 0,
+            'suspended' => 0,
+        ])) {
+            throw new invalid_parameter_exception('Target user does not exist or is suspended.');
+        }
+        if (!is_enrolled($context, $params['userid'], '', true)) {
+            throw new invalid_parameter_exception('Target user is not actively enrolled in this course.');
+        }
+        if (!course_competency::record_exists_select(
+            'courseid = :courseid AND competencyid = :competencyid',
+            ['courseid' => $params['courseid'], 'competencyid' => $params['competencyid']]
+        )) {
+            throw new invalid_parameter_exception('Target competency is not linked to this course.');
+        }
+
+        $cleanurl = null;
+        if ($params['url'] !== null && trim((string)$params['url']) !== '') {
+            $cleanurl = lti_helper::validate_http_url((string)$params['url']);
+            if ($cleanurl === null) {
+                throw new invalid_parameter_exception('url must be a valid http(s) URL without embedded credentials.');
+            }
         }
 
         if ($params['action'] === 'log') {
             $moodleaction = evidence::ACTION_LOG;
             $descid = 'evidence_exposed';
             $effectivegrade = null; // Exposure never sets a competency grade.
-        } else if ($params['action'] === 'complete') {
+        } elseif ($params['action'] === 'complete') {
+            if ($params['grade'] === null || (int)$params['grade'] <= 0) {
+                throw new invalid_parameter_exception(
+                    'grade must be a positive competency scale grade ID when action is "complete".'
+                );
+            }
             $moodleaction = evidence::ACTION_COMPLETE;
             $descid = 'evidence_verified';
-            $effectivegrade = ($params['grade'] !== null && (int)$params['grade'] > 0) ? (int)$params['grade'] : null;
+            $effectivegrade = (int)$params['grade'];
         } else {
             throw new invalid_parameter_exception('action must be "log" or "complete"');
         }
@@ -131,7 +165,7 @@ class add_evidence extends external_api {
             'local_lmnts',
             $params['summary'],
             false,
-            $params['url'] ?: null,
+            $cleanurl,
             $effectivegrade,
             null,
             $params['note'] ?: null,
